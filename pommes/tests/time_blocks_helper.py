@@ -2384,3 +2384,71 @@ def transport_modes_split_module_dataset() -> xr.Dataset:
 def transport_modes_carbon_dataset() -> xr.Dataset:
     """``transport_t2_fuel_emissions_dataset`` (fuel emission factors, a tax, a goal) with the hourly ship ``H`` modal (one mode, factor 1)."""
     return as_modal(transport_t2_fuel_emissions_dataset(), ["H"])
+
+
+def transport_links_dataset(
+    n_area: int = 150, n_link: int = 5000, n_tech: int = 40, n_year_dec: int = 100, n_hour: int = 8, full_life=True
+) -> xr.Dataset:
+    """
+    Many links, for the memory of the transport module (``benchmarks/transport_memory.py`` of pommes-kul).
+
+    ``n_area`` areas with a demand of electricity and a generator each; ``n_link`` links, link j from area j to area
+    j + 1 + j // n_area (modulo ``n_area``), carrying technology j % ``n_tech`` (the other technologies of the link
+    are not pairs: the parameters are on the full (link, transport_tech) grid, as in a study). ``year_inv`` 2025 and
+    2050, ``year_op`` 2050, ``year_dec`` every year from 2050 to 2050 + ``n_year_dec``; the life spans are 40 years.
+    ``full_life``: annuities fixed at investment, else on ``year_dec`` (perfect foresight off).
+    """
+    from pommes.model.data_validation import ref_inputs
+
+    areas = np.array([f"a{i:04d}" for i in range(n_area)])
+    techs = [f"t{k:03d}" for k in range(n_tech)]
+    year_inv, year_dec = np.array([2025, 2050]), np.arange(2050, 2051 + n_year_dec)
+    ds = xr.Dataset(
+        coords=dict(
+            area=areas,
+            hour=np.arange(n_hour, dtype="int64"),
+            resource=["elec"],
+            conversion_tech=["gen"],
+            transport_tech=techs,
+            link=[f"l{j:05d}" for j in range(n_link)],
+            year_dec=year_dec,
+            year_inv=year_inv,
+            year_op=np.array([2050], dtype="int64"),
+        )
+    )
+    ds["conversion"] = True
+    ds["transport"] = True
+    ds["annuity_full_life"] = np.array(bool(full_life))
+    ds["time_step_duration"] = ("hour", np.ones(n_hour))
+    ds["operation_year_duration"] = ("year_op", [float(n_hour)])
+    ds["operation_day_duration"] = np.array(24, dtype="int64")
+    ds["discount_rate"] = ("year_op", [0.0])
+    ds["discount_factor"] = ("year_op", [1.0])
+    ds["demand"] = (("area", "hour", "resource", "year_op"), np.ones((n_area, n_hour, 1, 1)))
+    ds["load_shedding_max_capacity"] = ("resource", [0.0])
+    ds["load_shedding_cost"] = ("resource", [0.0])
+    ds["spillage_max_capacity"] = ("resource", [np.nan])
+    ds["spillage_cost"] = ("resource", [1.0])
+    ds["conversion_factor"] = (("conversion_tech", "resource"), [[1.0]])
+    ds["conversion_variable_cost"] = ("conversion_tech", [1.0])
+    ds["conversion_life_span"] = ("conversion_tech", [40.0])
+    ds["conversion_end_of_life"] = (("conversion_tech", "year_inv"), [year_inv + 40.0])
+    annuity = ("conversion_tech", "year_inv") if full_life else ("conversion_tech", "year_dec", "year_inv")
+    ds["conversion_annuity_cost"] = (annuity, np.ones([ds.sizes[d] for d in annuity]))
+    j = np.arange(n_link)
+    ends = np.stack([areas[j % n_area], areas[(j + 1 + j // n_area) % n_area]])
+    pair = np.zeros((n_link, n_tech), dtype=bool)
+    pair[j, j % n_tech] = True
+    grid = lambda e: np.repeat(e[:, None], n_tech, axis=1)  # noqa: E731
+    ds["transport_area_from"] = (("link", "transport_tech"), grid(ends[0]))
+    ds["transport_area_to"] = (("link", "transport_tech"), grid(ends[1]))
+    ds["transport_resource"] = (("link", "transport_tech"), np.where(pair, "elec", "nan"))
+    ds["transport_hurdle_costs"] = (("link", "transport_tech", "year_op"), np.full((n_link, n_tech, 1), 0.01))
+    ds["transport_life_span"] = (("link", "transport_tech", "year_inv"), np.full((n_link, n_tech, 2), 40.0))
+    ds["transport_end_of_life"] = (("link", "transport_tech", "year_inv"), np.broadcast_to(year_inv + 40, (n_link, n_tech, 2)))
+    annuity = ("link", "transport_tech", "year_inv") if full_life else ("link", "transport_tech", "year_dec", "year_inv")
+    ds["transport_annuity_cost"] = (annuity, np.full([ds.sizes[d] for d in annuity], 2.0))
+    for name, spec in ref_inputs.items():
+        if name not in ds.variables:
+            ds[name] = np.array(spec["default"], dtype=spec["type"])
+    return ds
