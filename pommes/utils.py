@@ -11,7 +11,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import xarray as xr
-from linopy import Constraint, Model
+from linopy import Constraint, LinearExpression, Model
 from pandas import DataFrame
 from xarray import DataArray, Dataset
 
@@ -982,6 +982,131 @@ def transport_pair_exists(p: Dataset) -> DataArray:
             p.resource.values.astype(str),
         ),
         coords=[p.link, p.transport_tech],
+    )
+
+
+def fold_link_terms(
+    model: Model,
+    p: Dataset,
+    link: np.ndarray,
+    rows: dict[str, np.ndarray],
+    coords: xr.Coordinates,
+    var: np.ndarray,
+    coeff: np.ndarray,
+    order: np.ndarray,
+) -> LinearExpression:
+    """
+    Half of each term of a link on each of the two areas at the ends of the link, from the positions of the ends.
+
+    The expression of ``0.5 * expr.where((p.area == p.transport_area_from) | (p.area == p.transport_area_to))
+    .sum("link")`` without its (area x link) array, which does not fit in memory for thousands of links (5 426 links,
+    146 areas and 101 decommissioning years need about 100 GB), and without its masked terms. A link whose two ends
+    are one area counts once; an end that is not an area of the model takes nothing.
+
+    Args:
+        model: the model of the variables.
+        p: the model parameters (``area``, ``transport_area_from``, ``transport_area_to``).
+        link: the position of the link of each term (one term per variable of the sum that exists).
+        rows: for each dimension of the result but ``area``, in this order, the position of each term.
+        coords: the coordinates of the dimensions of ``rows``.
+        var, coeff: the variable label and the coefficient of each term.
+        order: within a row the terms come in increasing ``order``: the order of the masked sum it replaces, so that
+            the LP file is the same.
+
+    Returns:
+        The expression on ``("area", *rows)``, with a constant of 0.
+    """
+    ends = xr.broadcast(p.transport_area_from, p.transport_area_to)
+    dims = [d for d in ("link", "transport_tech") if d in ends[0].dims]
+    if len(dims) != ends[0].ndim or (len(dims) == 2 and "transport_tech" not in rows):
+        raise ValueError(f"link ends on {ends[0].dims}: the terms must give each end its transport_tech")
+    areas = p.indexes["area"]
+    at = tuple(link if d == "link" else rows[d] for d in dims)
+    start, end = (
+        areas.get_indexer(e.transpose(*dims).values.ravel()).reshape([e.sizes[d] for d in dims])[at] for e in ends
+    )
+    to_end = (end >= 0) & (end != start)  # a link from an area to itself counts once
+    term = np.concatenate([np.flatnonzero(start >= 0), np.flatnonzero(to_end)])
+    shape = (len(areas), *(coords[d].size for d in rows))
+    row = np.ravel_multi_index((np.concatenate([start[start >= 0], end[to_end]]), *(rows[d][term] for d in rows)), shape)
+    sort = np.lexsort((order[term], row))
+    row, term = row[sort], term[sort]
+    count = np.bincount(row, minlength=int(np.prod(shape)))
+    slot = np.arange(row.size) - (np.cumsum(count) - count)[row]
+    vars_ = np.full((int(np.prod(shape)), max(int(count.max(initial=0)), 1)), -1, dtype=np.int64)
+    coeffs = np.full(vars_.shape, np.nan)
+    vars_[row, slot] = var[term]
+    coeffs[row, slot] = 0.5 * coeff[term]
+    names = ["area", *rows]
+    data = xr.Dataset(
+        {
+            "vars": ([*names, "_term"], vars_.reshape(*shape, -1)),
+            "coeffs": ([*names, "_term"], coeffs.reshape(*shape, -1)),
+            "const": (names, np.zeros(shape)),
+        }
+    )
+    return LinearExpression(data.assign_coords(coords).assign_coords(area=areas), model)
+
+
+def fold_link_expression(expr: LinearExpression, p: Dataset) -> LinearExpression:
+    """
+    ``0.5 * expr.where((p.area == p.transport_area_from) | (p.area == p.transport_area_to)).sum("link")``, by
+    ``fold_link_terms``. When the ends depend on ``transport_tech`` and ``expr`` does not, the result has one row per
+    ``transport_tech``, as the masked sum gives.
+    """
+    if np.nan_to_num(expr.const.values).any():
+        raise ValueError("fold_link_expression: the expression has a constant")
+    rows = [d for d in expr.vars.dims if d not in ("link", "_term")]
+    vars_ = expr.vars.transpose("link", *rows, "_term").values
+    found = np.nonzero(vars_ != -1)
+    link, term = found[0], found[-1]
+    var, coeff = vars_[found], expr.coeffs.transpose("link", *rows, "_term").values[found]
+    order = term * vars_.shape[0] + link  # the order of .sum("link"): the term of expr first, then the link
+    positions = dict(zip(rows, found[1:-1]))
+    coords = expr.data.drop_dims(["link", "_term"]).coords
+    if "transport_tech" in xr.broadcast(p.transport_area_from, p.transport_area_to)[0].dims and not (
+        "transport_tech" in positions
+    ):
+        n = p.sizes["transport_tech"]
+        tech = np.tile(np.arange(n), var.size)
+        link, var, coeff, order = (np.repeat(a, n) for a in (link, var, coeff, order))
+        positions = {d: np.repeat(i, n) for d, i in positions.items()} | {"transport_tech": tech}
+        coords = coords.assign(transport_tech=p.indexes["transport_tech"])
+    return fold_link_terms(expr.model, p, link, positions, coords, var, coeff, order)
+
+
+def link_annuity_terms(model: Model, p: Dataset, capacity, paid_and_annuity) -> LinearExpression:
+    """
+    The annuities of ``planning_transport_power_capacity`` on the two areas at the ends of each link.
+
+    ``paid_and_annuity(at)`` returns, for each term of the capacity that exists (link, transport_tech, year_dec,
+    year_inv), whether it is paid in each ``year_op`` and its annuity, as arrays (term, year_op); ``at(da)`` gives
+    ``da`` (on any of these dimensions and ``year_op``) at each term. Half of each annuity goes to each end of the link
+    (``fold_link_terms``), with the terms in the order of ``.sum("year_dec")`` then ``.sum(["link", "year_inv"])``.
+    The rows are ``(area, transport_tech, year_op)``.
+    """
+    dims = ("link", "transport_tech", "year_dec", "year_inv")
+    labels = capacity.labels.transpose(*dims).values
+    point = dict(zip(dims, np.nonzero(labels >= 0)))
+    shape = (point["link"].size, p.sizes["year_op"])
+
+    def at(da: DataArray) -> np.ndarray:
+        da = da.isel({d: xr.DataArray(i, dims="_t") for d, i in point.items() if d in da.dims})
+        da = da.expand_dims([d for d in ("_t", "year_op") if d not in da.dims])
+        return np.broadcast_to(da.transpose("_t", "year_op").values, shape)
+
+    paid, annuity = paid_and_annuity(at)
+    t, op = np.nonzero(paid)
+    link, tech, dec, inv = (point[d][t] for d in dims)
+    return fold_link_terms(
+        model,
+        p,
+        link,
+        {"transport_tech": tech, "year_op": op},
+        xr.Dataset(coords={"transport_tech": p.transport_tech, "year_op": p.year_op}).coords,
+        labels[link, tech, dec, inv],
+        annuity[t, op],
+        np.ravel_multi_index((dec, link, inv), (labels.shape[2], labels.shape[0], labels.shape[3])),
     )
 
 

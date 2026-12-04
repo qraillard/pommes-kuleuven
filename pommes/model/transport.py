@@ -22,6 +22,7 @@ from pommes.utils import (
     condition_coords,
     condition_mask,
     expected_over_conditions,
+    link_annuity_terms,
     time_blocks,
     transport_block_availability,
     transport_modal,
@@ -904,69 +905,31 @@ def add_transport(
     if hourly:
         hourly_rows.costs_def()
 
+    # Each link's annuity is split between its two end areas, by the positions of the ends (an (area x link) mask
+    # does not fit in memory for thousands of links); only the terms paid in the year are kept.
+    annuity = p.transport_annuity_cost
     if annuity_full_life(p, "transport_annuity_cost"):
         # Annuity fixed at investment, paid over the vintage's full life
-        # whatever the decommissioning year (sunk cost); each link's
-        # annuity is split between its two end areas.
-        annuity_terms = 0.5 * (
-            (
-                planning_transport_power_capacity.sum("year_dec")
-                * p.transport_annuity_cost
-            )
-            .where(
-                np.logical_or(
-                    p.area == p.transport_area_from,
-                    p.area == p.transport_area_to,
-                )
-            )
-            .where(
-                full_life_window(p.year_inv, p.transport_life_span, p.year_op)
-            )
-            .sum(["link", "year_inv"])
-        )
+        # whatever the decommissioning year (sunk cost).
+        def paid_and_annuity(at):
+            return at(full_life_window(p.year_inv, p.transport_life_span, p.year_op)), at(annuity)
+
     else:
-        # The flag has link and year_inv dimensions: choose the annuity per
-        # link and vintage, then sum over both (summing first and choosing
-        # afterwards gives the expression those dimensions back and writes
-        # the cost row once per link and vintage).
-        perfect_foresight = (
-            (
-                p.transport_annuity_cost * planning_transport_power_capacity
+        # The flag has link and year_inv dimensions: the annuity is chosen per
+        # link and vintage. With perfect foresight the annuity of the
+        # decommissioning year, paid until it; otherwise the cheapest one,
+        # paid until the end of life whatever the decommissioning year.
+        def paid_and_annuity(at):
+            foresight = at(p.transport_annuity_perfect_foresight)
+            paid = np.where(
+                foresight,
+                at((p.year_inv <= p.year_op) * (p.year_op < p.year_dec)),
+                at((p.year_inv <= p.year_op) * (p.year_op < p.transport_end_of_life)),
             )
-            .where(
-                np.logical_or(
-                    p.area == p.transport_area_from,
-                    p.area == p.transport_area_to,
-                )
-            )
-            .where((p.year_inv <= p.year_op) * (p.year_op < p.year_dec))
-            .sum("year_dec")
-        )
-        cheapest = (
-            (
-                planning_transport_power_capacity.sum("year_dec")
-                * p.transport_annuity_cost.min(
-                    [
-                        dim
-                        for dim in ["year_dec"]
-                        if dim in p.transport_annuity_cost.dims
-                    ]
-                )
-            )
-            .where(
-                np.logical_or(
-                    p.area == p.transport_area_from,
-                    p.area == p.transport_area_to,
-                )
-            )
-            .where(
-                (p.year_inv <= p.year_op)
-                * (p.year_op < p.transport_end_of_life)
-            )
-        )
-        annuity_terms = 0.5 * perfect_foresight.where(
-            cond=p.transport_annuity_perfect_foresight, other=cheapest
-        ).sum(["link", "year_inv"])
+            cheapest = annuity.min([dim for dim in ["year_dec"] if dim in annuity.dims])
+            return paid, np.where(foresight, at(annuity), at(cheapest))
+
+    annuity_terms = link_annuity_terms(m, p, planning_transport_power_capacity, paid_and_annuity)
 
     m.add_constraints(
         -planning_transport_costs + annuity_terms == 0,

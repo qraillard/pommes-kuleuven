@@ -6,12 +6,12 @@ the objective. The split mirrors ``planning_transport_costs_def``: each
 link's cost is shared evenly between the two areas it connects.
 """
 
-import numpy as np
 from linopy import Constraint, LinearExpression, Model
 from xarray import Dataset
 
 from pommes.model.retrofit._core import add_retrofit_block
 from pommes.model.retrofit._spec import RetrofitSpec
+from pommes.utils import fold_link_expression
 
 
 class TransportRetrofitSpec(RetrofitSpec):
@@ -20,13 +20,8 @@ class TransportRetrofitSpec(RetrofitSpec):
     def fold_costs(
         self, expr: LinearExpression, p: Dataset
     ) -> LinearExpression:
-        """Split each link's cost evenly across its two endpoints."""
-        return 0.5 * expr.where(
-            np.logical_or(
-                p.area == p.transport_area_from,
-                p.area == p.transport_area_to,
-            )
-        ).sum("link")
+        """Split each link's cost evenly across its two endpoints, by their positions (no area x link array)."""
+        return fold_link_expression(expr, p)
 
 
 SPEC = TransportRetrofitSpec(
