@@ -1065,6 +1065,9 @@ def parameters(
                         "transport_mode_factor": np.array(0.0, dtype="float64"),
                         "transport_mode_ramp_up": np.array(np.nan, dtype="float64"),
                         "transport_mode_ramp_down": np.array(np.nan, dtype="float64"),
+                        # combined: a yearly capacity-factor cap and an hourly availability
+                        "combined_max_capacity_factor": np.array(np.nan, dtype="float64"),
+                        "combined_availability": np.array(np.nan, dtype="float64"),
                         "conversion_time_block_rule": np.array("min"),
                         **{
                             f"{name}_expected": np.array(False)
