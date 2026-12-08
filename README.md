@@ -39,3 +39,9 @@ To create the environment, run from the repository root:
 ```bash
 $ conda env create -f ci/envs/environment.yaml
 ```
+
+
+## Development
+
+- Tests: `pytest` from the repository root; the slow ones with `--runslow`.
+- Version and release notes: `pyproject.toml` (line 3, the comment lists every release).
