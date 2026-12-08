@@ -202,6 +202,16 @@ description.
       - ['area', 'combined_tech', 'year_op']
       - float64
 
+    * - combined_availability
+      - nan
+      - ['area', 'combined_tech', 'hour', 'operating_condition', 'year_op']
+      - float64
+
+    * - combined_max_capacity_factor
+      - nan
+      - ['area', 'combined_tech', 'year_op']
+      - float64
+
     * - combined_max_load
       - 1.0
       - ['area', 'combined_tech', 'year_op']

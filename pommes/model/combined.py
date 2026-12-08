@@ -16,6 +16,7 @@ from pommes.utils import (
     block_prefix,
     check_group_coord,
     check_partition,
+    combined_block_availability,
     condition_coords,
     condition_mask,
     expected_over_conditions,
@@ -45,9 +46,16 @@ def combined_groups(
         {L: pd.Index(tb.techs("combined", L)) for L in keys},
         p.indexes["combined_tech"],
     )
-    return [
-        (L, p.sel(combined_tech=list(part)), None) for L, part in parts.items()
-    ]
+    out = []
+    for L, part in parts.items():
+        if L is None:
+            p_g = p.sel(combined_tech=list(part))
+        else:  # no copy of the hourly availability: the group holds its block value
+            p_g = p.drop_vars("combined_availability", errors="ignore").sel(combined_tech=list(part))
+            if keep is None or "combined_block_availability" in keep:
+                p_g = p_g.assign(combined_block_availability=combined_block_availability(p, tb, L, list(part)))
+        out.append((L, p_g, None))
+    return out
 
 
 def _net_generation_mask(p: Dataset):
@@ -110,7 +118,7 @@ class _CombinedRows:
     ):
         self.m, self.p, self.power = m, p_g, power
         self.net_generation, self.capacity = net_generation, capacity
-        self.costs, self.norm = costs, norm
+        self.costs, self.norm, self.L = costs, norm, L
         self.prefix = block_prefix("combined", L)
         if L is None:
             self.T = "hour"
@@ -122,6 +130,13 @@ class _CombinedRows:
             self.first = tb.duration[L][self.T] != 0
         self.guard = tb.active
         self.dim, self.ref = "combined_tech", p_g.indexes["combined_tech"]
+
+    @property
+    def availability(self):
+        """Availability of the hourly group (NaN or absent: 1), the block value of a block group."""
+        p = self.p
+        a = p.get("combined_availability" if self.L is None else "combined_block_availability", xr.DataArray(1.0))
+        return xr.where(np.isfinite(a), a, 1.0)
 
     def add(self, constraint, name, mask=None):
         """Add the row ``prefix + name``; check its coordinate in a split module."""
@@ -135,14 +150,14 @@ class _CombinedRows:
     def limits(self):
         """Power bounds, undefined modes, constant operation, ramps, mode-pair ramps."""
         p, power, capacity = self.p, self.power, self.capacity
-        T, first = self.T, self.first
+        T, first, a = self.T, self.first, self.availability
         self.add(
-            power.sum("mode") - capacity * p.combined_max_load <= 0,
+            power.sum("mode") - capacity * p.combined_max_load * a <= 0,
             "power_max_constraint",
             mask=condition_mask(p),
         )
         self.add(
-            power.sum("mode") - capacity * p.combined_min_load >= 0,
+            power.sum("mode") - capacity * p.combined_min_load * a >= 0,
             "power_min_constraint",
             mask=condition_mask(p),
         )
@@ -282,6 +297,18 @@ class _CombinedRows:
         # TODO: Ramp constraints for lag > 1 not implemented yet and for
         #     storage also
 
+        # The year's output, summed over the modes, at most combined_max_capacity_factor times the installed capacity
+        # over the year (refuelling and maintenance of a reactor), as conversion_max_capacity_factor. Written only where
+        # it is finite, so that a dataset without it builds the same rows.
+        cf = p.get("combined_max_capacity_factor", xr.DataArray(np.nan))
+        if np.isfinite(cf).any():
+            self.add(
+                self.norm * (self.D * power.sum("mode")).sum([T])
+                <= cf * p.operation_year_duration * capacity,
+                "capacity_factor_max_constraint",
+                mask=condition_mask(p, np.isfinite(cf)),
+            )
+
     def net_generation_def(self):
         """Net generation (energy per step or per block) from power and factor."""
         p = self.p
@@ -413,10 +440,15 @@ def add_combined(
         - *Operation*
             - ``operation_combined_power_max_constraint``
                 Limits operational power to the installed power capacity
-                scaled by ``combined_max_load``.
+                scaled by ``combined_max_load`` and ``combined_availability``.
             - ``operation_combined_power_min_constraint``
                 Enforces operational power to stay above the installed power
-                capacity scaled by ``combined_min_load``.
+                capacity scaled by ``combined_min_load`` and
+                ``combined_availability``.
+            - ``operation_combined_capacity_factor_max_constraint``
+                The year's output summed over the modes at most
+                ``combined_max_capacity_factor`` times the installed capacity
+                over the year, only where it is finite.
             - ``operation_combined_power_undefined_mode``
                 Forces power to zero for modes that are not defined (i.e.
                 ``combined_factor`` is zero for every resource in that mode).

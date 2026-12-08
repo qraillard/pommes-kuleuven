@@ -1184,8 +1184,8 @@ Weights
   production only and does not enter the objective). The objective weighs a year by its discount factor.
 
 Only the following parameters may carry the coordinate; ``check_inputs`` refuses it on any other parameter
-and names it. Hourly profiles: ``conversion_availability``, ``transport_availability``, ``demand``,
-``flexdem_demand``, ``net_import_import_price``, ``net_import_export_price``, ``net_import_emission_factor``,
+and names it. Hourly profiles: ``conversion_availability``, ``combined_availability``, ``transport_availability``,
+``demand``, ``flexdem_demand``, ``net_import_import_price``, ``net_import_export_price``, ``net_import_emission_factor``,
 ``net_import_total_emission_factor``. Variable costs: ``conversion_variable_cost``,
 ``combined_variable_cost``, ``process_variable_cost``, ``transport_hurdle_costs``, ``load_shedding_cost``,
 ``spillage_cost``. Annual operational ceilings: ``conversion_max_yearly_production``,
@@ -1220,7 +1220,7 @@ transport (the ``transport_delay`` shift of an hourly technology runs along ``ho
 transport technology takes no delay), flexible demand windows and
 horizon conservation, storage level (the cycle is closed within each condition: no energy moves from one
 condition to another), process unit commitment and minimum times (the integer variables are per condition: the
-MILP grows with the number of conditions), ``conversion_max_capacity_factor`` and
+MILP grows with the number of conditions), ``conversion_max_capacity_factor``, ``combined_max_capacity_factor`` and
 ``conversion_max_daily_production`` (no flag).
 
 TURPE: the contract power is subscribed once per year (it has no condition) and covers the withdrawal of every

@@ -2452,3 +2452,70 @@ def transport_links_dataset(
         if name not in ds.variables:
             ds[name] = np.array(spec["default"], dtype=spec["type"])
     return ds
+
+
+def combined_cf_toy(demand, cf=None, availability=None, min_load=0.0, max_load=1.0, capacity=10.0) -> xr.Dataset:
+    """
+    One combined unit ``smr`` in one area, two modes: ``power`` makes ``elec``, ``steam`` makes ``steam``.
+
+    An ``idle`` resource keeps a balance hourly when the unit runs on time blocks.
+
+    Its capacity (MW thermal) is pinned to ``capacity``. ``demand`` is the MW of each of ``elec`` and ``steam`` in
+    each step of 1 h; the year is 8760 h (normalisation 8760 / number of steps). The unit costs 1 EUR/MWh, shedding
+    1000 and spillage 100, so the unit serves all the demand it can and no more. ``cf``:
+    ``combined_max_capacity_factor``; ``availability``: ``combined_availability``, one value per step; ``min_load`` and
+    ``max_load``: ``combined_min_load`` and ``combined_max_load``.
+    """
+    from pommes.model.data_validation import ref_inputs
+
+    demand = np.asarray(demand, dtype="float64")
+    n = len(demand)
+    ds = xr.Dataset(
+        coords=dict(
+            area=["a"],
+            hour=np.arange(n, dtype="int64"),
+            resource=["idle", "elec", "steam"],
+            combined_tech=["smr"],
+            mode=["power", "steam"],
+            year_dec=np.array([2040]),
+            year_inv=np.array([2020]),
+            year_op=np.array([2030], dtype="int64"),
+        )
+    )
+    ds["combined"] = True
+    ds["conversion"] = False
+    ds["time_step_duration"] = ("hour", np.ones(n))
+    ds["operation_year_duration"] = ("year_op", [8760.0])
+    ds["operation_day_duration"] = np.array(24, dtype="int64")
+    ds["discount_rate"] = ("year_op", [0.0])
+    ds["discount_factor"] = ("year_op", [1.0])
+    ds["demand"] = (
+        ("area", "hour", "resource", "year_op"),
+        np.concatenate([np.zeros((1, n, 1, 1)), np.repeat(demand[None, :, None, None], 2, axis=2)], axis=2),
+    )
+    ds["load_shedding_max_capacity"] = ("resource", [0.0, np.nan, np.nan])
+    ds["load_shedding_cost"] = ("resource", [0.0, 1000.0, 1000.0])
+    ds["spillage_max_capacity"] = ("resource", [np.nan, np.nan, np.nan])
+    ds["spillage_cost"] = ("resource", [1.0, 100.0, 100.0])
+    ds["combined_factor"] = (("combined_tech", "mode", "resource"), [[[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]])
+    ds["combined_variable_cost"] = ("combined_tech", [1.0])
+    ds["combined_fixed_cost"] = ("combined_tech", [0.0])
+    ds["combined_invest_cost"] = ("combined_tech", [0.0])
+    ds["combined_emission_factor"] = (("combined_tech", "mode"), [[0.0, 0.0]])
+    ds["combined_power_capacity_max"] = (("area", "combined_tech"), [[capacity]])
+    ds["combined_power_capacity_min"] = (("area", "combined_tech"), [[capacity]])
+    ds["combined_min_load"] = (("area", "combined_tech"), [[min_load]])
+    ds["combined_max_load"] = (("area", "combined_tech"), [[max_load]])
+    ds["combined_life_span"] = ("combined_tech", [20.0])
+    ds["combined_end_of_life"] = (("combined_tech", "year_inv"), [[2040.0]])
+    ds["combined_annuity_cost"] = (("combined_tech", "year_dec", "year_inv"), np.zeros((1, 1, 1)))
+    ds["combined_early_decommissioning"] = np.array(False)
+    ds["annuity_full_life"] = np.array(False)
+    if cf is not None:
+        ds["combined_max_capacity_factor"] = (("area", "combined_tech"), [[cf]])
+    if availability is not None:
+        ds["combined_availability"] = (("area", "combined_tech", "hour"), np.asarray(availability, dtype="float64")[None, None, :])
+    for name, spec in ref_inputs.items():
+        if name not in ds.variables:
+            ds[name] = np.array(spec["default"], dtype=spec["type"])
+    return ds

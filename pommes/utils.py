@@ -1423,11 +1423,30 @@ def transport_block_availability(
     Without ``hour`` the availability is constant in time and comes back as
     ``Ã`` itself; an absent parameter reads as 1. Call it on the full ``p``.
     """
-    if "transport_availability" not in p:
+    return _block_min_availability(p, "transport", tb, L, techs)
+
+
+def combined_block_availability(
+    p: Dataset, tb: TimeBlocks, L: int, techs: list[str]
+) -> DataArray:
+    """
+    Block availability of the combined ``techs`` of length ``L``, as for transport.
+
+    ``Ã`` (NaN read as 1, before the aggregation) then the ``min`` over each block (a combined technology has no rule
+    parameter): on ``[area, combined_tech(techs), time_block_{L}h, operating_condition, year_op]``. Without ``hour``
+    the availability is constant in time and comes back as ``Ã`` itself; an absent parameter reads as 1. Call it on
+    the full ``p``.
+    """
+    return _block_min_availability(p, "combined", tb, L, techs)
+
+
+def _block_min_availability(p: Dataset, module: str, tb: TimeBlocks, L: int, techs: list[str]) -> DataArray:
+    """``{module}_availability`` of ``techs``, NaN read as 1, at its minimum over each block of ``L`` hours."""
+    if f"{module}_availability" not in p:
         return xr.DataArray(1.0)
-    a = p["transport_availability"]
-    if "transport_tech" in a.dims:
-        a = a.sel(transport_tech=techs)
+    a = p[f"{module}_availability"]
+    if f"{module}_tech" in a.dims:
+        a = a.sel({f"{module}_tech": techs})
     a = xr.where(np.isfinite(a), a, 1.0)
     if "hour" not in a.dims:
         return a

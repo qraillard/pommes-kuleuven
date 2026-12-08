@@ -164,6 +164,24 @@ combined_power_capacity_min:
   - year_op
   type: float64
 
+combined_availability:
+  default: nan
+  index_set:
+  - area
+  - combined_tech
+  - hour
+  - operating_condition
+  - year_op
+  type: float64
+
+combined_max_capacity_factor:
+  default: nan
+  index_set:
+  - area
+  - combined_tech
+  - year_op
+  type: float64
+
 combined_max_load:
   default: 1.0
   index_set:

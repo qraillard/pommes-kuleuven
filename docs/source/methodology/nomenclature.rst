@@ -91,8 +91,8 @@ Indices and Index Sets
       - Duration of the first time step of block :math:`b` [h] (divisor of the block ramps)
 
     * - :math:`\bar A_{b}`
-      - ``conversion_availability`` aggregated by ``conversion_time_block_rule``; ``transport_availability`` (minimum only)
-      - Availability of block :math:`b`: minimum (``min``) or duration-weighted mean (``mean``) of the step availabilities (a transport technology: minimum)
+      - ``conversion_availability`` aggregated by ``conversion_time_block_rule``; ``combined_availability`` and ``transport_availability`` (minimum only)
+      - Availability of block :math:`b`: minimum (``min``) or duration-weighted mean (``mean``) of the step availabilities (a combined or a transport technology: minimum)
 
 General Parameters
 ==================
