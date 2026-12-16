@@ -961,8 +961,12 @@ def test_outputs(tmp_path):
     assert saved[MODE_FLOW].transport_mode.values.tolist() == ["methane", "blend"]
     rows = pd.read_csv(tmp_path / "out" / "variables" / f"{MODE_FLOW}.csv", sep=";")
     assert rows.transport_mode.drop_duplicates().tolist() == ["methane", "blend"]
-    assert saved[MODE_FLOW].dims == solution[MODE_FLOW].dims
-    xr.testing.assert_allclose(saved[MODE_FLOW], solution[MODE_FLOW])
+    nc = saved[MODE_FLOW]
+    for unit in [d for d in nc.dims if str(d).endswith("_unit")]:  # pommes-kul: the NetCDF keeps the pairs (reset_index)
+        nc = densify_any(nc.set_index({unit: [c for c in nc.coords if str(c).startswith(f"_{unit}_")]}))
+        nc = nc.reindex_like(solution[MODE_FLOW]).transpose(*solution[MODE_FLOW].dims)
+    assert nc.dims == solution[MODE_FLOW].dims
+    xr.testing.assert_allclose(nc, solution[MODE_FLOW])
     read = read_solution(str(tmp_path / "out" / "variables"))
     assert "transport_mode" in read[MODE_FLOW].dims and list(read[MODE_FLOW].transport_mode.values) == ["blend", "methane"]  # read_solution sorts every CSV coordinate
     got, ref = read[MODE_FLOW].to_series().dropna(), solution[MODE_FLOW].to_series().dropna()
@@ -993,9 +997,10 @@ def test_outputs(tmp_path):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         s_modal, s_twin = modal.variables.solution.map(densify_any), twin.variables.solution.map(densify_any)
-    assert any(OUTER_JOIN in str(w.message) for w in caught)  # the warning is raised, and the readers do not fail on it
     assert list(s_twin["operation_transport_power"].transport_tech.values) == ["Z", "A"]
-    assert list(s_modal["operation_transport_power"].transport_tech.values) == ["A", "Z"]  # outer-joined and sorted
+    if "transport_tech" in modal.variables[MODE_FLOW].dims:  # dense; pommes-kul keeps the flow by mode on its own pairs
+        assert any(OUTER_JOIN in str(w.message) for w in caught)  # the warning is raised, and the readers do not fail on it
+        assert list(s_modal["operation_transport_power"].transport_tech.values) == ["A", "Z"]  # outer-joined and sorted
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message=OUTER_JOIN)
         for reader in (get_capacities, get_net_generation):
