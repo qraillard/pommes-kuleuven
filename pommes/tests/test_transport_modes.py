@@ -566,8 +566,8 @@ def test_step_duration_scales_the_net_generation():
 
 
 def _live_cells(var, dims):
-    """Bool DataArray: the cells of ``var`` (a linopy variable) that have a label, reduced to ``dims``."""
-    labels = var.labels != -1
+    """Bool DataArray: the cells of ``var`` (a linopy variable) that have a label, reduced to ``dims`` (densified)."""
+    labels = densify_any(var.labels) >= 0
     return labels.any([d for d in labels.dims if d not in dims])
 
 
@@ -586,10 +586,12 @@ def test_modal_flow_cells():
     m = build_model(p)
     modal = transport_modal(p)
     flow = m.variables[MODE_FLOW]
-    assert flow.labels.indexes["transport_tech"].equals(modal.techs)
-    assert {"link", "transport_tech", "transport_mode", "hour", "year_op"} <= set(flow.labels.dims)
+    assert {"link", "transport_tech", "transport_mode", "hour", "year_op"} <= set(densify_any(flow.labels).dims)
     expected = transport_pair_exists(p).sel(transport_tech=modal.techs) & modal.defined.sel(transport_tech=modal.techs)
     live = _live_cells(flow, ("link", "transport_tech", "transport_mode"))
+    # on the modal technologies only (pommes-kul: on their pairs, densified on the whole axis)
+    assert set(live.indexes["transport_tech"][live.any(["link", "transport_mode"]).values]) <= set(modal.techs)
+    live = live.sel(transport_tech=modal.techs)
     assert live.transpose("link", "transport_tech", "transport_mode").values.tolist() == expected.transpose("link", "transport_tech", "transport_mode").values.tolist()
     assert not live.sel(link="ba", transport_tech="pipe2").any() and not live.sel(transport_tech="pipe2", transport_mode="blend").any()
     # the net generation is live at (modal k, r) iff carried(k, r); a plain technology keeps its own rule
@@ -617,15 +619,13 @@ def test_not_refused():
     # a finite mode ramp on a technology that is not modal
     two = with_modes(transport_modes_toy(techs=("pipe", "ship")), {"pipe": BLEND}, ramp={"ship": (0.5, 0.5)})
     _solve(two)
-    # a modal technology with no existing pair: its NG cells are pinned to 0, no label of X
+    # a modal technology with no existing pair: no label of X, and no NG cell (0.9.3: none is at an end of its links)
     p = transport_modes_toy(techs=("pipe", "ghost"), modes={"pipe": BLEND, "ghost": BLEND})
     p = p.assign(transport_resource=_resource(p, nan=[("ab", "ghost")]))
     m = _solve(p)
-    assert (m.variables[MODE_FLOW].labels.sel(transport_tech="ghost") == -1).all()
-    assert (m.variables[MODE_FLOW].labels.sel(transport_tech="pipe") != -1).any()
-    ghost = _net(m, "h2", tech="ghost")
-    np.testing.assert_allclose(ghost.values, 0.0, atol=1e-9)
-    assert not np.isnan(ghost.values).any()
+    live = _live_cells(m.variables[MODE_FLOW], ("transport_tech",))
+    assert not live.sel(transport_tech="ghost").item() and live.sel(transport_tech="pipe").item()
+    assert "ghost" not in solved(m, NET).indexes["transport_tech"]
     assert m.objective.value == pytest.approx(92.0, rel=1e-7)
 
 
@@ -666,7 +666,8 @@ def test_split_module_modal_hourly_technology_and_a_block_ship():
     )
     a, b = _twin(plain, as_modal(plain, ["H"]))
     assert a.variables["operation_transport_block_24h_power"].labels.max() >= 0  # the module is split
-    assert b.variables[MODE_FLOW].labels.indexes["transport_tech"].tolist() == ["H"]
+    live = _live_cells(b.variables[MODE_FLOW], ("transport_tech",))
+    assert live.indexes["transport_tech"][live.values].tolist() == ["H"]
 
 
 def test_modal_statements_come_after_the_hourly_ones_and_before_the_blocks():
@@ -751,8 +752,8 @@ def test_mode_ramp_pairs_of_defined_modes_only(tmp_path):
         assert ramps == [f"operation_transport_mode_ramp_{d}_constraint_{ij}" for ij in pairs for d in ("up", "down")]
         for d in ("up", "down"):
             for ij, techs in (("0_1", 2), ("0_2", 1), ("1_2", 1)):
-                labels = m.constraints[f"operation_transport_mode_ramp_{d}_constraint_{ij}"].labels
-                live = (labels != -1).any([x for x in labels.dims if x != "transport_tech"])
+                labels = densify_any(m.constraints[f"operation_transport_mode_ramp_{d}_constraint_{ij}"].labels)
+                live = (labels >= 0).any([x for x in labels.dims if x != "transport_tech"])
                 assert int(live.sum()) == techs
                 if techs == 1:
                     assert live.sel(transport_tech="pipe2").item() and not live.sel(transport_tech="pipe").item()
@@ -811,8 +812,8 @@ def test_mode_ramp_cells_of_a_technology_without_a_pair_are_not_live():
     p = p.assign(transport_resource=_resource(p, nan=[("ab", "ghost")]))
     m = build_model(p)
     for way in ("up", "down"):
-        labels = m.constraints[f"operation_transport_mode_ramp_{way}_constraint_0_1"].labels
-        live = (labels != -1).any([d for d in labels.dims if d != "transport_tech"])
+        labels = densify_any(m.constraints[f"operation_transport_mode_ramp_{way}_constraint_0_1"].labels)
+        live = (labels >= 0).any([d for d in labels.dims if d != "transport_tech"])
         assert live.sel(transport_tech="pipe").item() and not live.sel(transport_tech="ghost").item()
         assert int(live.sum()) == 1  # the technologies with a pair
 
@@ -822,7 +823,7 @@ def test_pairless_modal_technology_first_in_the_model_order():
     assert list(p.transport_tech.values) == ["ghost", "pipe"] and not transport_pair_exists(p).sel(transport_tech="ghost").any()
     m = _solve(p)
     assert m.objective.value == pytest.approx(92.0, rel=1e-7)
-    np.testing.assert_allclose(_net(m, "h2", tech="ghost").values, 0.0, atol=1e-9)
+    assert "ghost" not in solved(m, NET).indexes["transport_tech"]  # no link: no NG cell (0.9.3)
     # the flows by mode of pipe are those of the plain blend toy, whose modes are ghost-free
     twin = _solve(transport_modes_toy(modes=BLEND, order=["blend", "methane", "hydrogen"]))
     flow = _flow(m)
@@ -906,8 +907,8 @@ def test_multi_horizon_with_modes():
     # the mode ramps by operation year: up in 2030, down in 2040 only
     built = m.constraints
     for way, year, other in (("up", 2030, 2040), ("down", 2040, 2030)):
-        labels = built[f"operation_transport_mode_ramp_{way}_constraint_0_1"].labels
-        live = (labels != -1).any([d for d in labels.dims if d != "year_op"])
+        labels = densify_any(built[f"operation_transport_mode_ramp_{way}_constraint_0_1"].labels)
+        live = (labels >= 0).any([d for d in labels.dims if d != "year_op"])
         assert live.sel(year_op=year).item() and not live.sel(year_op=other).item(), way
 
 

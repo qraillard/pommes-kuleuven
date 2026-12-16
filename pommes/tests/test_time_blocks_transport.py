@@ -415,11 +415,13 @@ def test_block_names_and_dims():
     for name, dims in (("power", flow), ("power_in", flow), ("net_generation", {"area", "time_block_24h", "transport_tech", "resource", "year_op"})):
         labels = densify_any(m.variables[prefix + name].labels)
         assert set(labels.dims) == dims
-        assert list(labels.indexes["transport_tech"]) == ["S"]
+        live = (labels >= 0).any([d for d in labels.dims if d != "transport_tech"])  # pommes-kul: on the whole axis
+        assert list(labels.indexes["transport_tech"][live.values]) == ["S"]
         assert labels.sizes["time_block_24h"] == 2
     for name in HOURLY_NAMES[:2] + HOURLY_NAMES[3:]:
         labels = densify_any(m.variables[name].labels)
-        assert list(labels.indexes["transport_tech"]) == ["H"]
+        live = (labels >= 0).any([d for d in labels.dims if d != "transport_tech"])
+        assert list(labels.indexes["transport_tech"][live.values]) == ["H"]
         assert "time_block_24h" not in labels.dims
     assert "operation_transport_linepack_level" in m.variables
     assert prefix + "linepack_level" not in m.variables
@@ -622,8 +624,8 @@ def test_partner_in_another_order_fires(monkeypatch):
 
     def reverse(args):
         capacity = args[5]
-        # the group's techs (dense) or its pairs (pommes-kul), in the reverse order
-        dim = "transport_tech" if "transport_tech" in capacity.dims else "transport_tech_unit"
+        # the group's techs (dense) or its pairs (pommes-kul, transport_tech_{L}h_unit), in the reverse order
+        dim = next(d for d in capacity.dims if str(d).startswith("transport_tech"))
         args[5] = capacity.isel({dim: slice(None, None, -1)})
 
     p = toy_blocks(6, transport={"H": 3, "S": 3})

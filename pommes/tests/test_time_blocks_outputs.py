@@ -466,7 +466,8 @@ def test_power_max_block_dual_is_per_block():
     p = with_blocks(transport_availability_dual_dataset(), transport={"S": 3})
     m, twin = solve_model(build_model(p)), solve_model(flat_twin(p, transport={"S": 3}))
     names = ("operation_transport_block_3h_power_max_constraint", "operation_transport_power_max_constraint")
-    block, hourly = (read_dual_of(x, [n])[n].sel(transport_tech="S", year_op=2030) for x, n in zip((m, twin), names))
+    duals = (densify_any(read_dual_of(x, [n])[n]) for x, n in zip((m, twin), names))  # pommes-kul: on the pairs
+    block, hourly = (d.sel(transport_tech="S", year_op=2030) for d in duals)
     block = block.squeeze("time_block_3h", drop=True)
     link = abs(hourly).sum("hour").idxmax("link").item()  # the link that carries the flow (the other one is degenerate)
     per_hour = hourly.sel(link=link).values  # [0, d, 0]: only the 0.5 hour binds in the twin
@@ -507,7 +508,8 @@ def test_capacity_readers_follow_the_labels():
     block = with_blocks(p, transport={"Z": 24, "S": 24, "A": 24})
     m, twin = solve_model(build_model(block)), solve_model(build_model(p))
     assert m.objective.value == pytest.approx(twin.objective.value)  # same optimum
-    assert list(read(m).transport_tech.values) != ["Z", "H", "S", "A"]  # the axis is reordered
+    if "transport_tech" in m.variables["operation_transport_power"].dims:  # dense: the axis is reordered
+        assert list(read(m).transport_tech.values) != ["Z", "H", "S", "A"]
     cap, total = _capacity_tables(block, read(m))
     ref_cap, ref_total = _capacity_tables(p, read(twin))
     assert len(ref_cap) > 4 and len(ref_total) > 0  # every ship is read at both ends; the summary is not empty
