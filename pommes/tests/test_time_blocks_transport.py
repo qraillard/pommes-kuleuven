@@ -1,5 +1,6 @@
 """Transport technologies on time blocks: the parameter, the refusals R11 and R12, the pair mask, the groups."""
 
+import re
 import warnings
 
 import numpy as np
@@ -341,12 +342,16 @@ def pairless(p, tech):
 
 
 def _coords_of(labels):
-    """{label: frozenset of (dim, coordinate)} of the live labels of a variable or a constraint."""
+    """
+    {label: frozenset of (dim, coordinate)} of the live labels of a variable or a constraint. A sparse dimension of
+    pommes-kul is read as its levels (``_{dim}_{level}`` as ``level``), so both engines give the same coordinates.
+    """
     series = labels.to_series()
+    names = [re.sub(r"^_.*?_unit_", "", str(n)) for n in series.index.names]
     out = {}
     for idx, label in series.items():
         if label >= 0:
-            out[int(label)] = frozenset(zip(labels.dims, idx if isinstance(idx, tuple) else (idx,)))
+            out[int(label)] = frozenset(zip(names, idx if isinstance(idx, tuple) else (idx,)))
     return out
 
 
@@ -617,7 +622,9 @@ def test_partner_in_another_order_fires(monkeypatch):
 
     def reverse(args):
         capacity = args[5]
-        args[5] = capacity.sel(transport_tech=capacity.indexes["transport_tech"][::-1])
+        # the group's techs (dense) or its pairs (pommes-kul), in the reverse order
+        dim = "transport_tech" if "transport_tech" in capacity.dims else "transport_tech_unit"
+        args[5] = capacity.isel({dim: slice(None, None, -1)})
 
     p = toy_blocks(6, transport={"H": 3, "S": 3})
     build_model(p)

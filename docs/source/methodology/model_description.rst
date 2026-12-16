@@ -698,6 +698,9 @@ The net generation of every resource that the technology carries (a resource is 
         - \sum_{l : from(l) = a} \mathbf X_{y, t, l, \tau, m} \Big)
     \quad \forall \, y, t, a, \tau \in \mathcal{W}^{mod}, r
 
+The net generation of a transport technology, modal or not, exists only at the areas that are an end of one of its
+links, for the resources it carries: elsewhere it is always 0 and is not built (0.9.3+kul).
+
 For each pair of modes :math:`(m, m')`, the first one before the second one in the coordinate, both defined for
 :math:`\tau`, with :math:`d_{y, t, l, \tau} = \mathbf X_{y, t, l, \tau, m} - \mathbf X_{y, t, l, \tau, m'}` and on the hours
 other than the first (the ramp is not cyclic), where the ramp is finite:

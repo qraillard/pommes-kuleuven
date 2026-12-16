@@ -12,6 +12,7 @@ from pommes.tests.conditions_helper import (
     assert_condition_dims_consistent,
     with_conditions,
 )
+from pommes.tests.time_blocks_helper import densify_any
 
 HOURS = [0, 1, 2]
 DEMAND = 10.0
@@ -68,7 +69,7 @@ def _solve(p):
 
 
 def _flow(m, name, link, condition):
-    da = m.solution[name].sel(link=link, operating_condition=condition)
+    da = densify_any(m.solution[name]).sel(link=link, operating_condition=condition)
     return da.sum([d for d in da.dims if d not in OTHER_DIMS]).squeeze()
 
 
