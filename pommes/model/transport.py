@@ -25,6 +25,7 @@ from pommes.utils import (
     link_annuity_terms,
     time_blocks,
     transport_block_availability,
+    transport_end_mask,
     transport_modal,
     transport_pair_exists,
 )
@@ -144,6 +145,8 @@ def _group_variables(
     # a modal technology also carries the resources of its modes (E2 defines them)
     if (modal := transport_modal(p)) is not None:
         carried = carried | modal.carried
+    # the net generation is the flow at the ends of the links: none at an area that no link of the tech reaches
+    carried = carried & transport_end_mask(p)
 
     net_generation = m.add_variables(
         name=f"{prefix}net_generation",
@@ -400,7 +403,8 @@ class _TransportRows:
                 p,
                 carried.any(
                     [dim for dim in ["link"] if dim in p.transport_resource.dims]
-                ),
+                )
+                & transport_end_mask(p),
             ),
         )
 
@@ -469,7 +473,7 @@ def _add_modal(m, p, tb, modal, capacity, power_in, net_generation) -> None:
         + p.time_step_duration * (net * sel(modal.factor)).sum("transport_mode")
         == 0,
         name="operation_transport_mode_net_generation_def",
-        mask=condition_mask(p, sel(modal.carried)),
+        mask=condition_mask(p, sel(modal.carried) & sel(transport_end_mask(p))),
     )
     check_group_coord(con, techs, "transport_tech")
     # ramp on mode change (E3, E4): positions of the modes, as the dataset gives them
@@ -550,7 +554,10 @@ def add_transport(
                 hour, and operational year.
             - ``operation_transport_net_generation``
                 Represents the net energy transferred between areas, accounting
-                for inflows and outflows.
+                for inflows and outflows. It exists only at the areas that are
+                an end of a link of the technology (``transport_end_mask``), for
+                the resources the technology carries: elsewhere it is always 0
+                and is not built (0.9.3).
             - ``operation_transport_power_in``
                 Represents the power injected into the link at its
                 ``transport_area_from`` end. Equal to

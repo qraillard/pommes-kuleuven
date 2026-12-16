@@ -151,10 +151,24 @@ def _zero_all_ramps(ds):
     ds["combined_mode_ramp_down"] = xr.zeros_like(ds.combined_mode_ramp_down)
 
 
+def test_an_undefined_mode_has_no_power_in_any_condition():
+    # a mode whose factors are all 0 has no power variable (0.9.3), where 0.9.2 fixed it to 0
+    ds = _base()
+    _zero_factor(ds)
+    ds = with_conditions(
+        ds, [1.0, np.nan], demand=[_heat(ds, [6] * 4), _heat(ds, [6] * 4)]
+    )
+    m = build_model(ds)
+    assert "operation_combined_power_undefined_mode" not in m.constraints
+    labels = m.variables["operation_combined_power"].labels
+    assert (labels.sel(operating_condition="b") == -1).all()
+    assert (labels.sel(mode="m1") == -1).all()
+    assert (labels.sel(operating_condition="a").sel(mode=labels.mode != "m1") != -1).any()
+
+
 @pytest.mark.parametrize(
     "tweak, name",
     [
-        (_zero_factor, "operation_combined_power_undefined_mode"),
         (_zero_aggregate_ramps, "operation_combined_constant_operation_constraint"),
         (_zero_all_ramps, "operation_combined_mode_constant_operation_constraint"),
     ],

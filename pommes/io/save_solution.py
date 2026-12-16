@@ -9,6 +9,8 @@ import yaml
 from linopy import Model
 from xarray import Dataset
 
+from pommes.utils import restore_masked_zeros
+
 
 def save_solution(
     model: Model,
@@ -114,7 +116,7 @@ def save_solution(
 
         # Write CSV files
         for label, variable in model.variables.items():
-            variable.solution.to_dataframe().dropna(axis=0).rename(
+            restore_masked_zeros(variable.solution, label).to_dataframe().dropna(axis=0).rename(
                 columns={"solution": label}
             ).to_csv(f"{output_folder}/variables/{label}.csv", sep=";")
 

@@ -985,6 +985,46 @@ def transport_pair_exists(p: Dataset) -> DataArray:
     )
 
 
+def transport_end_mask(p: Dataset) -> DataArray:
+    """
+    Bool ``(area, transport_tech)``: the area is the ``from`` or the ``to`` end of a link of the technology (the pair
+    exists, ``transport_pair_exists``).
+
+    The net generation of a transport technology is the flow at the ends of its links, so it can be non-zero only
+    there: elsewhere it is not built. Computed from the positions of the ends, without an (area x link) array.
+    """
+    pair = transport_pair_exists(p)
+    areas = p.indexes["area"]
+    out = np.zeros((areas.size, p.sizes["transport_tech"]), dtype=bool)
+    tech = np.broadcast_to(np.arange(p.sizes["transport_tech"]), pair.shape)
+    for end in (p.transport_area_from, p.transport_area_to):
+        at = areas.get_indexer(end.broadcast_like(pair).transpose("link", "transport_tech").values.ravel())
+        at = at.reshape(pair.shape)
+        ok = pair.values & (at >= 0)
+        out[at[ok], tech[ok]] = True
+    return xr.DataArray(out, coords=[p.area, p.transport_tech])
+
+
+def restore_masked_zeros(da: DataArray, name: str | None = None) -> DataArray:
+    """
+    The cells that 0.9.2 built and fixed to 0, and that 0.9.3 does not build, read 0 again, so that the tables of a
+    solution keep their rows (a solution reads NaN where no variable is built):
+
+    - ``operation_combined[_block_{L}h]_power`` in a mode the unit does not have, where it has a power in another mode;
+    - ``operation_transport[_block_{L}h]_net_generation`` at an area that no link of the technology reaches, where
+      the technology has a net generation of that resource at another area.
+
+    ``da`` is dense (densified first in the sparse engine), ``name`` its variable name (default ``da.name``). Any other
+    array is returned unchanged.
+    """
+    name = str(da.name if name is None else name)
+    if re.fullmatch(r"operation_combined(_block_\d+h)?_power", name) and "mode" in da.dims:
+        return da.fillna(0.0).where(da.notnull().any("mode"))
+    if re.fullmatch(r"operation_transport(_block_\d+h)?_net_generation", name) and "area" in da.dims:
+        return da.fillna(0.0).where(da.notnull().any("area"))
+    return da
+
+
 def fold_link_terms(
     model: Model,
     p: Dataset,

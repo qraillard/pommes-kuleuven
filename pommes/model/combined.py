@@ -68,6 +68,16 @@ def _net_generation_mask(p: Dataset):
     )
 
 
+def _defined_mode(p: Dataset):
+    """The modes a technology can run in: not every factor of the mode is 0 (a NaN factor leaves the mode defined)."""
+    return ~(p.combined_factor == 0).all(dim="resource")
+
+
+def _power_mask(p: Dataset):
+    """Where the power of a group exists: in the defined modes only, so no power is built to be fixed to 0."""
+    return condition_mask(p, _defined_mode(p))
+
+
 def _group_variables(m: Model, p: Dataset, tb: TimeBlocks, L: int | None):
     """Power and net generation of a group, on its own technologies and time axis."""
     prefix = block_prefix("combined", L)
@@ -83,7 +93,7 @@ def _group_variables(m: Model, p: Dataset, tb: TimeBlocks, L: int | None):
             p.year_op,
             *condition_coords(p),
         ],
-        mask=condition_mask(p),
+        mask=_power_mask(p),
     )
     net_generation = m.add_variables(
         name=f"{prefix}net_generation",
@@ -148,7 +158,7 @@ class _CombinedRows:
         return con
 
     def limits(self):
-        """Power bounds, undefined modes, constant operation, ramps, mode-pair ramps."""
+        """Power bounds, constant operation, ramps, mode-pair ramps."""
         p, power, capacity = self.p, self.power, self.capacity
         T, first, a = self.T, self.first, self.availability
         self.add(
@@ -160,13 +170,6 @@ class _CombinedRows:
             power.sum("mode") - capacity * p.combined_min_load * a >= 0,
             "power_min_constraint",
             mask=condition_mask(p),
-        )
-        self.add(
-            power == 0,
-            # if combined_factor is not defined for a given mode, then the
-            # technology cannot operate under this mode
-            "power_undefined_mode",
-            mask=condition_mask(p, (p.combined_factor == 0).all(dim="resource")),
         )
 
         # TODO: must run in combined
@@ -230,7 +233,7 @@ class _CombinedRows:
             self.add(
                 power - power.shift({T: 1}) == 0,
                 "mode_constant_operation_constraint",
-                mask=condition_mask(p, mode_constant * first),
+                mask=condition_mask(p, mode_constant * first * _defined_mode(p)),
             )
 
         self.add(
@@ -414,7 +417,10 @@ def add_combined(
                 technology by area and operational year.
             - ``operation_combined_power``
                 Represents the operational power output for each combined
-                technology by area, mode, hour, and operational year.
+                technology by area, mode, hour, and operational year. It
+                exists only in the modes the technology has: a mode whose
+                ``combined_factor`` is 0 for every resource (in that area and
+                year) has no power variable, where 0.9.2 fixed it to 0.
 
             - *Intermediate variables*
                 - ``operation_combined_net_generation``
@@ -449,9 +455,6 @@ def add_combined(
                 The year's output summed over the modes at most
                 ``combined_max_capacity_factor`` times the installed capacity
                 over the year, only where it is finite.
-            - ``operation_combined_power_undefined_mode``
-                Forces power to zero for modes that are not defined (i.e.
-                ``combined_factor`` is zero for every resource in that mode).
             - ``operation_combined_ramp_up_constraint``
                 Constrains the ramp-up rate of a combined technology's total
                 output (summed across mode), based on the installed power

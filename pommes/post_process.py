@@ -22,7 +22,7 @@ import numpy as np
 import xarray as xr
 from xarray import DataArray, Dataset
 
-from pommes.utils import expand_to_hours, time_blocks
+from pommes.utils import expand_to_hours, restore_masked_zeros, time_blocks
 
 XarrayObject = TypeVar("XarrayObject", xr.DataArray, xr.Dataset)
 
@@ -237,13 +237,13 @@ def module_hourly(
         if (m := re.fullmatch(rf"operation_{module}_block_(\d+)h_{stem}", str(name)))
     )
     if not blocks:
-        return solution[hourly] if hourly in solution else None
+        return restore_masked_zeros(solution[hourly], hourly) if hourly in solution else None
     if params is None:
         raise ValueError(f"{hourly}: the solution has block variables, the input dataset (params) is required")
     tb = time_blocks(params, warn=False)
     kind = "energy" if stem == "net_generation" else "intensive"
-    parts = [solution[hourly]] if hourly in solution else []
-    parts += [expand_to_hours(solution[name], tb, kind) for _, name in blocks]
+    parts = [restore_masked_zeros(solution[hourly], hourly)] if hourly in solution else []
+    parts += [expand_to_hours(restore_masked_zeros(solution[name], name), tb, kind) for _, name in blocks]
     dim = _group_dim(parts[0], module)
     out = None
     for part in parts:

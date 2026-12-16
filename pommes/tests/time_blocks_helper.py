@@ -2519,3 +2519,21 @@ def combined_cf_toy(demand, cf=None, availability=None, min_load=0.0, max_load=1
         if name not in ds.variables:
             ds[name] = np.array(spec["default"], dtype=spec["type"])
     return ds
+
+
+def transport_three_areas(dt=(1.0,) * 8, bunker_at_c=None, **kw) -> xr.Dataset:
+    """
+    ``transport_toy`` with a third area ``c`` that no link reaches: no demand and no conversion capacity there, so the
+    model is the two-area one. ``bunker_at_c`` (MW): the bunker gets that fixed capacity at ``c`` only, for a ship
+    whose fuel is drawn at ``c`` (``fuel_area``): ``c`` is then reached by the fuel but by no link.
+    """
+    p = transport_toy(list(dt), **kw).reindex(area=["a", "b", "c"])
+    p["demand"] = p.demand.fillna(0.0)
+    at_c = p.area == "c"
+    p["conversion_power_capacity_max"] = p.conversion_power_capacity_max.where(~at_c, 0.0)
+    p["conversion_power_capacity_min"] = p.conversion_power_capacity_min.where(~at_c, 0.0)
+    if bunker_at_c is not None:
+        bunker = (p.conversion_tech == "bunker") & at_c
+        p["conversion_power_capacity_max"] = xr.where(bunker, bunker_at_c, p.conversion_power_capacity_max.where(p.conversion_tech != "bunker", 0.0))
+        p["conversion_power_capacity_min"] = xr.where(bunker, bunker_at_c, p.conversion_power_capacity_min)
+    return p
