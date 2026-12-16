@@ -22,6 +22,7 @@ from pommes.tests.time_blocks_helper import (
     assert_twin_equal,
     binds,
     coarse_step_reference,
+    densify_any,
     flat_twin,
     solve_model,
     solved,
@@ -404,21 +405,17 @@ def test_block_names_and_dims():
     m = build_model(p)
     check_block_dims(m)
     prefix = "operation_transport_block_24h_"
-    assert m.variables[prefix + "power"].labels.dims == ("link", "transport_tech", "time_block_24h", "year_op")
-    assert m.variables[prefix + "power_in"].labels.dims == ("link", "transport_tech", "time_block_24h", "year_op")
-    assert m.variables[prefix + "net_generation"].labels.dims == (
-        "area",
-        "time_block_24h",
-        "transport_tech",
-        "resource",
-        "year_op",
-    )
-    for name in ("power", "power_in", "net_generation"):
-        assert list(m.variables[prefix + name].labels.indexes["transport_tech"]) == ["S"]
-        assert m.variables[prefix + name].labels.sizes["time_block_24h"] == 2
+    # the dimensions once densified (pommes-kul gathers the flows on pairs and the net generation on cells, 0.9.3)
+    flow = {"link", "transport_tech", "time_block_24h", "year_op"}
+    for name, dims in (("power", flow), ("power_in", flow), ("net_generation", {"area", "time_block_24h", "transport_tech", "resource", "year_op"})):
+        labels = densify_any(m.variables[prefix + name].labels)
+        assert set(labels.dims) == dims
+        assert list(labels.indexes["transport_tech"]) == ["S"]
+        assert labels.sizes["time_block_24h"] == 2
     for name in HOURLY_NAMES[:2] + HOURLY_NAMES[3:]:
-        assert list(m.variables[name].labels.indexes["transport_tech"]) == ["H"]
-        assert "time_block_24h" not in m.variables[name].labels.dims
+        labels = densify_any(m.variables[name].labels)
+        assert list(labels.indexes["transport_tech"]) == ["H"]
+        assert "time_block_24h" not in labels.dims
     assert "operation_transport_linepack_level" in m.variables
     assert prefix + "linepack_level" not in m.variables
     for name in ("operation_transport_power_capacity", "planning_transport_power_capacity", "operation_transport_costs"):
@@ -586,9 +583,10 @@ def test_net_generation_mask_reads_the_group():
     m = build_model(p)
     (L, p_g, _), = [g for g in transport_groups(p, time_blocks(p)) if g[0] == 12]
     expected = np.equal(p_g.transport_resource, p_g.resource).any("link").transpose("transport_tech", "resource")
-    live = (m.variables["operation_transport_block_12h_net_generation"].labels >= 0).any(
+    # densified (pommes-kul: on the cells of the group, a tech without any is absent) and back on the group's axes
+    live = (densify_any(m.variables["operation_transport_block_12h_net_generation"].labels) >= 0).any(
         ["area", "time_block_12h", "year_op"]
-    )
+    ).reindex(transport_tech=expected.transport_tech, resource=expected.resource, fill_value=False)
     assert list(live.indexes["transport_tech"]) == list(expected.indexes["transport_tech"]) == ["Z", "A"]
     assert live.transpose("transport_tech", "resource").values.tolist() == expected.values.tolist()
     assert expected.values.tolist() == [[False, True, False], [False, False, False]]
@@ -888,7 +886,7 @@ def test_block_power_rows_structure():
             assert eff == (0.8 if row["link"] == "ba" else 1.0)
             assert items == pytest.approx({(prefix + "power_in", frozenset(at)): eff, (prefix + "power", frozenset(at)): -1.0})
         for name in ("power_max_constraint", "power_in_def"):  # the mask is the pair mask
-            live = m.constraints[prefix + name].labels.sel(transport_tech="S") >= 0
+            live = densify_any(m.constraints[prefix + name].labels).sel(transport_tech="S") >= 0
             assert {l for l in live.link.values if bool(live.sel(link=l).all())} == links
     # the hourly group's rows keep the hourly availability on the hour axis
     m = build_model(transport_t2_availability_dataset().assign(transport_availability=lambda d: d.transport_availability.fillna(0.9)))

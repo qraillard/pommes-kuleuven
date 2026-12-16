@@ -17,7 +17,7 @@ import xarray as xr
 import pommes
 from pommes.model.build_model import build_model
 from pommes.tests.conditions_helper import with_conditions
-from pommes.tests.time_blocks_helper import lp_text, with_blocks
+from pommes.tests.time_blocks_helper import densify_any, lp_text, with_blocks
 from pommes.utils import time_blocks
 
 TAXED = 0.25  # tCO2 per MWh of fuel burnt, seen by the carbon tax
@@ -82,7 +82,7 @@ def _solve(p, taxed=None, total=None):
 def _burnt(s, p):
     """MWh of fuel burnt at each step, summed over the links and techs."""
     return (
-        s.operation_transport_power_in.sum(["link", "transport_tech"]) * CONSUMPTION * p.time_step_duration
+        densify_any(s.operation_transport_power_in).sum(["link", "transport_tech"]) * CONSUMPTION * p.time_step_duration
     ).squeeze(drop=True)
 
 
@@ -142,7 +142,7 @@ def test_fuel_area_does_not_move_the_emissions():
     total.loc[dict(link="NAF_EU", transport_tech="nh3_ship")] = 0.5
     _, base = _solve(ds)
     _, s = _solve(ds, taxed, total)
-    burnt = float(s.operation_transport_power_in.sel(link="NAF_EU", transport_tech="nh3_ship").squeeze()) * float(
+    burnt = float(densify_any(s.operation_transport_power_in).sel(link="NAF_EU", transport_tech="nh3_ship").squeeze()) * float(
         ds.transport_fuel_consumption.sel(link="NAF_EU", transport_tech="nh3_ship")
     )
     assert burnt > 0
@@ -202,8 +202,8 @@ def test_emissions_sit_at_the_injection_step_with_a_delay(parameters_transport):
     p["load_shedding_max_capacity"] = xr.DataArray(np.nan)
     _, base = _solve(p)
     _, s = _solve(p, TAXED, TOTAL)
-    injected = s.operation_transport_power_in.squeeze(drop=True).transpose("hour").values
-    delivered = s.operation_transport_power.squeeze(drop=True).transpose("hour").values
+    injected = densify_any(s.operation_transport_power_in).squeeze(drop=True).transpose("hour").values
+    delivered = densify_any(s.operation_transport_power).squeeze(drop=True).transpose("hour").values
     assert not np.allclose(injected, delivered)
     for name, factor in (("operation_carbon_emissions", TAXED), ("operation_total_carbon_emissions", TOTAL)):
         extra = _extra(s, base, name).sel(area="area_2")
@@ -220,7 +220,7 @@ def test_two_operating_conditions(parameters_transport):
     p["load_shedding_max_capacity"] = xr.DataArray(np.nan)
     _, base = _solve(p)
     _, s = _solve(p, TAXED, TOTAL)
-    injected = s.operation_transport_power_in.sum(["link", "transport_tech"]).squeeze(drop=True)
+    injected = densify_any(s.operation_transport_power_in).sum(["link", "transport_tech"]).squeeze(drop=True)
     assert float(injected.sum()) > 0
     for name, factor in (("operation_carbon_emissions", TAXED), ("operation_total_carbon_emissions", TOTAL)):
         extra = _extra(s, base, name)
@@ -296,7 +296,7 @@ def test_factor_non_zero_in_one_year_only(parameters_transport):
     total = xr.DataArray([TOTAL, 0.0], coords=[p.year_op])
     _, base = _solve(p)
     _, s = _solve(p, taxed, total)
-    burnt = s.operation_transport_power_in.sum(["link", "transport_tech"]) * CONSUMPTION * p.time_step_duration
+    burnt = densify_any(s.operation_transport_power_in).sum(["link", "transport_tech"]) * CONSUMPTION * p.time_step_duration
     assert float(burnt.sel(year_op=2030).sum()) > 0 and float(burnt.sel(year_op=2040).sum()) > 0
     for name, factor in (("operation_carbon_emissions", taxed), ("operation_total_carbon_emissions", total)):
         extra = (s[name] - base[name]).sel(area="area_2")
