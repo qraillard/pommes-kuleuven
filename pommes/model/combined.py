@@ -265,8 +265,8 @@ class _CombinedRows:
         # variable.
 
         for mode_a, mode_b in itertools.combinations(p.mode.values, 2):
-            combined_mode_balance = power.sel(mode=mode_a) - power.sel(
-                mode=mode_b
+            combined_mode_balance = power.sel(mode=mode_a, drop=True) - power.sel(
+                mode=mode_b, drop=True
             )
 
             self.add(

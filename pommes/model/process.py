@@ -514,8 +514,8 @@ def add_process(
 
     for mode_a, mode_b in itertools.combinations(p.mode.values, 2):
         process_mode_balance = operation_process_power.sel(
-            mode=mode_a
-        ) - operation_process_power.sel(mode=mode_b)
+            mode=mode_a, drop=True
+        ) - operation_process_power.sel(mode=mode_b, drop=True)
 
         m.add_constraints(
             (process_mode_balance - process_mode_balance.shift(hour=1)) / p.time_step_duration
